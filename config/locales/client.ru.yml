@@ -1,0 +1,11 @@
+ru:
+  admin_js:
+    admin:
+      api:
+        scopes:
+          descriptions:
+            wb_ask_ai_link:
+              post_event: "Разрешает агентному шлюзу присылать события хода"
+      site_settings:
+        categories:
+          wb_ask_ai_link: "Ask AI: связь"
