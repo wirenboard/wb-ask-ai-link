@@ -15,7 +15,7 @@ module ::WbAskAiLink
     end
 
     # Returns nil when the button may run, else the error key; consent goes before the groups,
-    # since the consent group is one of them.
+    # which may include the consent group.
     def self.button_error(post, user)
       return "cannot_ask" if post&.post_number != 1 || post.topic&.user_id != user&.id
       return "cannot_ask" if !place_allowed?(post, user) || answered?(post.topic)
