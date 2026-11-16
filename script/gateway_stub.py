@@ -29,7 +29,10 @@ STOP_PATH = re.compile(r"^/v1/requests/([^/]+)/stop$")
 HISTORY_START = "Here is the conversation so far:\n"
 LATEST_START = "Latest post is by "
 # Discourse AI joins topic posts as "ник: (время) текст"; the time marks the start of a post.
-POST_START = re.compile(r"^([\w.\-]+): \([^)\n]*\) ", re.MULTILINE)
+TIME = r"\((?:just now|\d+ (?:minute|hour|day|week|month|year)s? ago)\) "
+POST_START = re.compile(r"^([\w.\-]+): " + TIME, re.MULTILINE)
+# The first post of the history comes without its time.
+FIRST_POST_START = re.compile(r"([\w.\-]+): (?:" + TIME + r")?")
 STEP_TEXTS = [
     "Читаю вопрос и историю темы",
     "Ищу в документации Wiren Board",
@@ -99,7 +102,8 @@ def filter_history(text, allowed_usernames):
         history = history[:latest]
 
     kept, dropped = [], []
-    matches = list(POST_START.finditer(history))
+    first = FIRST_POST_START.match(history)
+    matches = ([first] if first else []) + list(POST_START.finditer(history, first.end() if first else 0))
     for index, match in enumerate(matches):
         end = matches[index + 1].start() if index + 1 < len(matches) else len(history)
         username = match.group(1)
