@@ -1,0 +1,19 @@
+en:
+  site_settings:
+    wb_ask_ai_link_enabled: "Connect Discourse AI to an external agent gateway: trusted IDs in request headers, progress events, stop, consent check, dialog continuation and AI footer."
+    wb_ask_ai_link_agent_id: "AI agent served by the gateway."
+    wb_ask_ai_link_consent_group: "Group of users who gave consent to use the agent. Leave empty to skip the consent check."
+    wb_ask_ai_link_consent_version: "Version of the consent text. Raise it when the text changes: earlier consent stops counting and users are asked again."
+    wb_ask_ai_link_stop_groups: "Groups allowed to stop any running request, in addition to the author of the post being answered."
+    wb_ask_ai_link_context_groups: "Groups whose public posts in the topic are passed to the model together with the author's posts, e.g. support engineers. A post by a member also stops the automatic replies of a dialog. Leave empty to pass no engineers: only the caller, the topic author of a dialog and the bot replies."
+    wb_ask_ai_link_gateway_url: "Base URL of the agent gateway, used to forward stop requests."
+    wb_ask_ai_link_request_ttl_minutes: "How long a request ID is accepted for gateway events, in minutes."
+    wb_ask_ai_link_continue_dialog: "Reply to new posts by the topic author without a mention until the topic is closed, archived or solved, or an engineer from the context groups writes in it."
+    wb_ask_ai_link_reply_footer: "AI footer the gateway appends to every reply of the agent. Leave empty for no footer."
+  wb_ask_ai_link:
+    errors:
+      cannot_ask: "You can't ask the AI here."
+      consent_required: "Give your consent to the AI assistant first."
+      stop_failed: "The AI gateway did not accept the stop. Try again."
+      nothing_to_stop: "The AI is not answering this post now."
+      discourse_ai_disabled: "Enable Discourse AI first (discourse_ai_enabled)."

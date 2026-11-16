@@ -1,0 +1,11 @@
+en:
+  admin_js:
+    admin:
+      api:
+        scopes:
+          descriptions:
+            wb_ask_ai_link:
+              post_event: "Allows the agent gateway to post turn events"
+      site_settings:
+        categories:
+          wb_ask_ai_link: "WB Ask AI: link"

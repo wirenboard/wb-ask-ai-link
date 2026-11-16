@@ -1,0 +1,39 @@
+wb_ask_ai_link:
+  wb_ask_ai_link_enabled:
+    default: false
+    client: true
+    validator: "WbAskAiLink::EnabledValidator"
+  wb_ask_ai_link_agent_id:
+    default: ""
+    type: enum
+    enum: "DiscourseAi::Configuration::AgentEnumerator"
+  wb_ask_ai_link_consent_group:
+    default: ""
+    type: group
+  wb_ask_ai_link_consent_version:
+    default: "1"
+    client: true
+    min: 1
+    max: 100
+  wb_ask_ai_link_stop_groups:
+    default: "3"
+    type: group_list
+    allow_any: false
+  wb_ask_ai_link_context_groups:
+    default: ""
+    type: group_list
+    allow_any: false
+  wb_ask_ai_link_gateway_url:
+    default: ""
+  wb_ask_ai_link_request_ttl_minutes:
+    default: 15
+    client: true
+    min: 1
+    max: 1440
+  wb_ask_ai_link_continue_dialog:
+    default: true
+  wb_ask_ai_link_reply_footer:
+    default: "AI-generated. May contain mistakes, double-check important information."
+    max: 500
+    locale_default:
+      ru: "Сгенерировано ИИ. Может содержать ошибки — перепроверяйте важную информацию."
