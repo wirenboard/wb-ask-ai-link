@@ -89,6 +89,9 @@ RSpec.describe WbAskAiLink::PostsController do
       get "/t/#{topic.id}.json"
       expect(response.parsed_body).to include("wb_ask_ai_link_answered" => false)
       last_id = response.parsed_body["wb_ask_ai_link_message_bus_last_id"]
+      keys = response.parsed_body.keys
+      expect(keys.index("wb_ask_ai_link_message_bus_last_id")).to be <
+        keys.index("wb_ask_ai_link_turns")
 
       WbAskAiLink::TurnEvents.own_event(question, "stopped")
       Fabricate(:post, topic:, user: agent.user)
@@ -96,6 +99,30 @@ RSpec.describe WbAskAiLink::PostsController do
       get "/t/#{topic.id}.json"
       expect(response.parsed_body).to include("wb_ask_ai_link_answered" => true)
       expect(response.parsed_body["wb_ask_ai_link_message_bus_last_id"]).to be > last_id
+    end
+
+    it "refuses once the gateway bot answered in the topic, whatever the reply lock" do
+      Fabricate(:post, topic:, user: agent.user)
+
+      expect { ask }.not_to change { Jobs::WbAskAiLinkReply.jobs.size }
+      expect(response.status).to eq(403)
+    end
+
+    it "keeps a consent request in the topic JSON for its author until they consent" do
+      SiteSetting.wb_ask_ai_link_consent_group = Fabricate(:group).id.to_s
+      call = PostCreator.create!(author, topic_id: topic.id, raw: "@#{agent.user.username} помоги")
+
+      get "/t/#{topic.id}.json"
+      expect(response.parsed_body["wb_ask_ai_link_consent_post_id"]).to eq(call.id)
+
+      sign_in(Fabricate(:user))
+      get "/t/#{topic.id}.json"
+      expect(response.parsed_body["wb_ask_ai_link_consent_post_id"]).to be_nil
+
+      sign_in(author)
+      WbAskAiLink::Consent.give!(author)
+      get "/t/#{topic.id}.json"
+      expect(response.parsed_body["wb_ask_ai_link_consent_post_id"]).to be_nil
     end
 
     it "refuses posts other than the first post of the author's own topic" do
@@ -162,7 +189,7 @@ RSpec.describe WbAskAiLink::PostsController do
       expect(response.status).to eq(403)
       expect(response.parsed_body["extras"]).to eq("consent_required" => true)
 
-      consent_group.add(author)
+      WbAskAiLink::Consent.give!(author)
       ask
       expect(response.status).to eq(202)
     end
@@ -187,7 +214,7 @@ RSpec.describe WbAskAiLink::PostsController do
       expect(response.status).to eq(403)
       expect(response.parsed_body["extras"]).to eq("consent_required" => true)
 
-      consent_group.add(author)
+      WbAskAiLink::Consent.give!(author)
       ask
       expect(response.status).to eq(202)
     end
@@ -260,6 +287,23 @@ RSpec.describe WbAskAiLink::PostsController do
       Jobs::WbAskAiLinkReply.new.execute(post_id: question.id, token:)
 
       expect(DiscourseAi::AiBot::Playground).not_to have_received(:reply_to_post)
+    end
+
+    it "sends nothing when a stop comes while the reply is being built" do
+      ask
+      token = queued_token
+      gateway = stub_request(:post, gateway_model.url).to_return(status: 200, body: streamed_answer)
+      allow(WbAskAiLink::Turn).to receive(:attach).and_wrap_original do |original, *args|
+        WbAskAiLink::Reply.stop(question)
+        original.call(*args)
+      end
+
+      events = turn_events { Jobs::WbAskAiLinkReply.new.execute(post_id: question.id, token:) }
+
+      expect(gateway).not_to have_been_requested
+      expect(events.map { |event| event["event"] }).to eq(%w[stopped])
+      expect(topic.posts.where(user: agent.user)).to be_empty
+      expect(turn).to be_nil
     end
 
     it "takes the topic reply lock of Discourse AI, which then does not lock again" do
@@ -424,6 +468,23 @@ RSpec.describe WbAskAiLink::PostsController do
       feedback(comment: "#{longest}б")
       expect(response.status).to eq(400)
       expect(saved_comment["comment"]).to eq(longest)
+    end
+
+    it "marks gateway answers in the post JSON, and no other posts" do
+      other_reply =
+        Fabricate(:post, topic:, user: agent.user).tap do |post|
+          post.upsert_custom_fields(
+            DiscourseAi::AiBot::POST_AI_AGENT_ID_FIELD => Fabricate(:ai_agent).id,
+          )
+        end
+
+      get "/t/#{topic.id}.json"
+
+      marks =
+        response.parsed_body["post_stream"]["posts"].to_h do |post|
+          [post["id"], post["wb_ask_ai_link_gateway_reply"]]
+        end
+      expect(marks).to eq(question.id => nil, answer.id => true, other_reply.id => nil)
     end
 
     it "limits how often one user comments" do

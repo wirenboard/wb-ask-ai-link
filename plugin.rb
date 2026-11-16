@@ -28,6 +28,14 @@ after_initialize do
   on(:post_created) { |post, opts| WbAskAiLink::Dialog.post_created(post, opts) }
   on(:post_edited) { |post| WbAskAiLink::TurnEvents.reply_edited(post) }
 
+  # Subscribing from this id, the client misses no event after the topic JSON. Read before the
+  # turns: an event between the two reads comes twice, which the client takes, and is not lost.
+  add_to_serializer(
+    :topic_view,
+    :wb_ask_ai_link_message_bus_last_id,
+    include_condition: -> { SiteSetting.wb_ask_ai_link_enabled },
+  ) { MessageBus.last_id(WbAskAiLink::TurnEvents.channel(object.topic.id)) }
+
   add_to_serializer(
     :topic_view,
     :wb_ask_ai_link_turns,
@@ -40,21 +48,27 @@ after_initialize do
     include_condition: -> { SiteSetting.wb_ask_ai_link_enabled },
   ) { object.in_any_groups?(SiteSetting.wb_ask_ai_link_stop_groups_map) }
 
-  # Subscribing from this id, the client misses no event between the topic JSON and its subscription.
-  add_to_serializer(
-    :topic_view,
-    :wb_ask_ai_link_message_bus_last_id,
-    include_condition: -> { SiteSetting.wb_ask_ai_link_enabled },
-  ) { MessageBus.last_id(WbAskAiLink::TurnEvents.channel(object.topic.id)) }
-
   add_to_serializer(
     :topic_view,
     :wb_ask_ai_link_answered,
     include_condition: -> { SiteSetting.wb_ask_ai_link_enabled },
-  ) do
-    bot_user_id = WbAskAiLink::Reply.agent&.user_id
-    bot_user_id.present? && Post.where(topic_id: object.topic.id, user_id: bot_user_id).exists?
-  end
+  ) { WbAskAiLink::Reply.answered?(object.topic) }
+
+  # Only to the author, who may have missed the channel message: a new topic subscribes after it.
+  add_to_serializer(
+    :topic_view,
+    :wb_ask_ai_link_consent_post_id,
+    include_condition: -> { SiteSetting.wb_ask_ai_link_enabled && scope.user.present? },
+  ) { WbAskAiLink::Consent.requested_post_id(object.topic.id, scope.user) }
+
+  # The same rule as the rating comment; Discourse AI preloads the agent field in a topic.
+  add_to_serializer(
+    :post,
+    :wb_ask_ai_link_gateway_reply,
+    include_condition: -> do
+      object.user_id.to_i.negative? && WbAskAiLink::TurnEvents.gateway_reply?(object.custom_fields)
+    end,
+  ) { true }
 
   # Discourse AI reloads its lib in development, which empties the header providers.
   reloadable_patch do

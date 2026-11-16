@@ -79,7 +79,7 @@ RSpec.describe WbAskAiLink::EventsController do
     expect(response.status).to eq(409)
   end
 
-  it "accepts events on the contract address without .json" do
+  it "accepts events on the documented address without .json" do
     post "/wb-ask-ai-link/events",
          params: { request_id:, event: "status" }.to_json,
          headers: {

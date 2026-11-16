@@ -71,6 +71,11 @@ module ::WbAskAiLink
         .pluck(:username)
     end
 
+    # A turn of a user without consent, or of a reply whose ask a stop replaced meanwhile.
+    def self.refused?(turn_context, user)
+      !Consent.granted?(user) || !Reply.run_current?(turn_context[FEATURE_CONTEXT_KEY]["post_id"])
+    end
+
     # Returns true only for the first call with this request_id.
     def self.remember(turn)
       Discourse.redis.set(

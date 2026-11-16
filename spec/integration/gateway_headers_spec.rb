@@ -42,6 +42,16 @@ RSpec.describe "Gateway headers on a bot reply" do
     expect(question.topic.posts.last.user).to eq(agent.user)
   end
 
+  it "sends nothing and posts no reply for a caller without consent" do
+    SiteSetting.wb_ask_ai_link_consent_group = Fabricate(:group).id.to_s
+    gateway = stub_request(:post, gateway_model.url).to_return(status: 200, body: streamed_answer)
+
+    expect {
+      DiscourseAi::AiBot::Playground.reply_to_post(post: question, agent_id: agent.id)
+    }.not_to change { Post.count }
+    expect(gateway).not_to have_been_requested
+  end
+
   describe "turn events" do
     def turn_events(&block)
       channel = WbAskAiLink::TurnEvents.channel(question.topic_id)

@@ -177,6 +177,30 @@ RSpec.describe WbAskAiLink::CompletionPatch do
       expect(captured.keys.grep(/Ask-Ai/)).to be_empty
     end
 
+    it "sends nothing for a user without consent to the current text and cancels the reply" do
+      consent_group = Fabricate(:group).tap { |group| group.add(author) }
+      SiteSetting.wb_ask_ai_link_consent_group = consent_group.id.to_s
+      cancel_manager = DiscourseAi::Completions::CancelManager.new
+      gateway = stub_request(:post, gateway_model.url)
+
+      DiscourseAi::Completions::Llm.proxy(gateway_model).generate(
+        bot_prompt(question),
+        user: author,
+        feature_name: "bot",
+        cancel_manager:,
+      )
+
+      expect(gateway).not_to have_been_requested
+      expect(cancel_manager).to be_cancelled
+      expect(gateway_request_keys).to be_empty
+
+      WbAskAiLink::Consent.give!(author)
+      expect(gateway_headers.sole["X-Ask-Ai-Post-Id"]).to eq(question.id.to_s)
+
+      SiteSetting.wb_ask_ai_link_consent_version = "2"
+      expect(gateway_headers).to be_empty
+    end
+
     it "marks private messages and whispers as private" do
       private_topic = Fabricate(:private_message_topic, user: author)
       private_post = Fabricate(:post, topic: private_topic, user: author)
@@ -330,8 +354,9 @@ RSpec.describe WbAskAiLink::CompletionPatch do
     it "passes the topic author of a dialog who consented when the check is on" do
       topic.custom_fields[WbAskAiLink::DIALOG_AGENT_FIELD] = agent.id
       topic.save_custom_fields
-      consent_group = Fabricate(:group).tap { |group| group.add(author) }
-      SiteSetting.wb_ask_ai_link_consent_group = consent_group.id.to_s
+      SiteSetting.wb_ask_ai_link_consent_group = Fabricate(:group).id.to_s
+      WbAskAiLink::Consent.give!(author)
+      WbAskAiLink::Consent.give!(engineer)
       engineer_post = Fabricate(:post, topic:, user: engineer)
 
       expect(context_usernames(post: engineer_post)).to contain_exactly(
@@ -345,6 +370,7 @@ RSpec.describe WbAskAiLink::CompletionPatch do
       topic.custom_fields[WbAskAiLink::DIALOG_AGENT_FIELD] = agent.id
       topic.save_custom_fields
       SiteSetting.wb_ask_ai_link_consent_group = Fabricate(:group).id.to_s
+      WbAskAiLink::Consent.give!(engineer)
       engineer_post = Fabricate(:post, topic:, user: engineer)
 
       expect(context_usernames(post: engineer_post)).to contain_exactly(engineer.username, "User")
@@ -362,6 +388,11 @@ RSpec.describe WbAskAiLink::CompletionPatch do
         %i[req user],
         %i[key feature_name],
         %i[key feature_context],
+        %i[key cancel_manager],
+      )
+      expect(DiscourseAi::Completions::CancelManager.instance_methods).to include(
+        :cancel!,
+        :cancelled?,
       )
       expect(DiscourseAi::Completions::Endpoints::Vllm.ancestors).to include(described_class)
       expect(DiscourseAi::RequestHeaders::Context.members).to include(:feature_context)

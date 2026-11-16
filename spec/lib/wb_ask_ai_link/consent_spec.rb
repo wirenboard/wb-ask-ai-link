@@ -35,13 +35,24 @@ RSpec.describe WbAskAiLink::Consent do
     expect(messages.sole.data["event"]).to eq("consent_required")
   end
 
+  it "counts only a consent to the current version of the text" do
+    described_class.give!(author)
+    SiteSetting.wb_ask_ai_link_consent_version = "2"
+
+    expect(described_class.granted?(author)).to eq(false)
+    expect(call_events.sole.data["event"]).to eq("consent_required")
+
+    described_class.give!(author)
+    expect(described_class.state(author)).to eq(required: true, granted: true, version: "2")
+  end
+
   it "stays silent for consented authors, posts without a call and a switched off check" do
     expect(call_events(raw: "Просто вопрос без бота")).to be_empty
 
-    consent_group.add(author)
+    described_class.give!(author)
     expect(call_events).to be_empty
 
-    consent_group.remove(author)
+    described_class.revoke!(author)
     SiteSetting.wb_ask_ai_link_consent_group = ""
     expect(call_events).to be_empty
   end

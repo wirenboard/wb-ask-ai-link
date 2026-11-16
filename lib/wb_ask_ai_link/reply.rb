@@ -8,6 +8,7 @@ module ::WbAskAiLink
     REPLY_LOCK_PREFIX = "discourse_ai:reply:topic:"
     STOP_TIMEOUT = 5
     STOPS_PER_MINUTE = 10
+    RUN_VARIABLE = :wb_ask_ai_link_run
 
     def self.agent
       AiAgent.find_by(id: SiteSetting.wb_ask_ai_link_agent_id.presence, enabled: true)
@@ -17,7 +18,7 @@ module ::WbAskAiLink
     # since the consent group is one of them.
     def self.button_error(post, user)
       return "cannot_ask" if post&.post_number != 1 || post.topic&.user_id != user&.id
-      return "cannot_ask" if !place_allowed?(post, user)
+      return "cannot_ask" if !place_allowed?(post, user) || answered?(post.topic)
       return "consent_required" if !Consent.granted?(user)
 
       "cannot_ask" if !groups_allowed?(user)
@@ -48,13 +49,18 @@ module ::WbAskAiLink
       agent_id.present? && DiscourseAi::Agents::Agent.find_by(id: agent_id, user:).present?
     end
 
+    def self.answered?(topic)
+      bot_user_id = agent&.user_id
+      bot_user_id.present? && Post.where(topic_id: topic.id, user_id: bot_user_id).exists?
+    end
+
     def self.can_stop?(post, user)
       return false if post.blank? || user.blank? || !user.guardian.can_see?(post)
 
       post.user_id == user.id || user.in_any_groups?(SiteSetting.wb_ask_ai_link_stop_groups_map)
     end
 
-    # Returns :queued, or :already when the post has a turn or a reply already.
+    # Returns :queued, or :already when the post has a turn or its reply lock is taken.
     def self.ask(post, continuation: false)
       return :already if TurnEvents.turn_for(post).present?
 
@@ -73,8 +79,8 @@ module ::WbAskAiLink
       :queued
     end
 
-    # A stop or a new ask replaces the token. It is checked under the topic reply lock, so a stop
-    # that came while the job waited for another reply is honoured.
+    # A stop or a new ask replaces the token. It is checked under the topic reply lock and again
+    # right before the request, so a stop while the job waits or builds the context is honoured.
     def self.run(post_id, token, continuation: false)
       post = Post.includes(:topic).find_by(id: post_id)
       return if post.blank?
@@ -85,8 +91,10 @@ module ::WbAskAiLink
         next abandon(post, "not_allowed") if continuation && !Dialog.continues?(post)
 
         begin
+          Thread.current.thread_variable_set(RUN_VARIABLE, [post.id, token])
           DiscourseAi::AiBot::Playground.reply_to_post(post:, agent_id: agent.id)
         ensure
+          Thread.current.thread_variable_set(RUN_VARIABLE, nil)
           abandon(post, "error") if current?(post.id, token) && TurnEvents.queued?(post)
         end
       end
@@ -140,6 +148,12 @@ module ::WbAskAiLink
 
     def self.current?(post_id, token)
       Discourse.redis.get(lock_key(post_id)) == token
+    end
+
+    # False only while this thread runs a reply to the post whose token a stop or an ask replaced.
+    def self.run_current?(post_id)
+      run_post_id, token = Thread.current.thread_variable_get(RUN_VARIABLE)
+      run_post_id != post_id || current?(post_id, token)
     end
 
     def self.lock_key(post_id)

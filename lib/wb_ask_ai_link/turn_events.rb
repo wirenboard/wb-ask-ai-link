@@ -45,6 +45,7 @@ module ::WbAskAiLink
 
     # Only to the author: the rest of the topic sees no call.
     def self.consent_required(post)
+      Consent.remember_request(post)
       payload = { "event" => "consent_required", "post_id" => post.id, "user_id" => post.user_id }
       MessageBus.publish(channel(post.topic_id), payload, user_ids: [post.user_id])
     end

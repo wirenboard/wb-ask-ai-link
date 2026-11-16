@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 module ::WbAskAiLink
-  # The only override of Discourse AI internals: attaches the gateway turn to feature_context
-  # and reports the turn as failed when the request fails.
+  # The only override of Discourse AI internals: attaches the gateway turn to feature_context,
+  # drops a turn the link refuses and reports the turn as failed when the request fails.
   module CompletionPatch
     def perform_completion!(
       dialect,
@@ -14,6 +14,12 @@ module ::WbAskAiLink
       &blk
     )
       turn_context = Turn.attach(llm_model, dialect, user, feature_name, feature_context)
+      if !turn_context.equal?(feature_context) && Turn.refused?(turn_context, user)
+        # Cancelled as Discourse AI cancels a reply: no request and no reply post.
+        kwargs[:cancel_manager]&.cancel!
+        return
+      end
+
       begin
         super(
           dialect,

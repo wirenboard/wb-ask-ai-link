@@ -10,6 +10,11 @@ wb_ask_ai_link:
   wb_ask_ai_link_consent_group:
     default: ""
     type: group
+  wb_ask_ai_link_consent_version:
+    default: "1"
+    client: true
+    min: 1
+    max: 100
   wb_ask_ai_link_stop_groups:
     default: "3"
     type: group_list

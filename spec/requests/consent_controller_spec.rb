@@ -21,6 +21,7 @@ RSpec.describe WbAskAiLink::ConsentController do
   it "gives and revokes consent through the consent group and the user field" do
     sign_in(user)
     SiteSetting.wb_ask_ai_link_consent_group = consent_group.id.to_s
+    SiteSetting.wb_ask_ai_link_consent_version = "2026-11"
 
     post "/wb-ask-ai-link/consent.json", params: { version: "2026-11" }
     expect(response.parsed_body).to eq(
@@ -39,11 +40,12 @@ RSpec.describe WbAskAiLink::ConsentController do
     expect(consent_group.reload.users).not_to include(user)
   end
 
-  it "refuses an overlong version and an automatic consent group" do
+  it "refuses a version other than the current one and an automatic consent group" do
     sign_in(user)
     SiteSetting.wb_ask_ai_link_consent_group = consent_group.id.to_s
-    post "/wb-ask-ai-link/consent.json", params: { version: "v" * 101 }
+    post "/wb-ask-ai-link/consent.json", params: { version: "2" }
     expect(response.status).to eq(400)
+    expect(consent_group.users).not_to include(user)
 
     SiteSetting.wb_ask_ai_link_consent_group = Group::AUTO_GROUPS[:trust_level_0].to_s
     post "/wb-ask-ai-link/consent.json", params: { version: "1" }
