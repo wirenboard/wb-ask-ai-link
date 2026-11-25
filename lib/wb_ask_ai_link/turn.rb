@@ -25,14 +25,20 @@ module ::WbAskAiLink
     def self.applies?(llm_model, feature_name)
       return false if !SiteSetting.wb_ask_ai_link_enabled
       return false if feature_name.to_s != BOT_FEATURE
-      return false if llm_model&.provider != VLLM_PROVIDER
 
+      gateway_llm?(llm_model&.id)
+    end
+
+    # The model of the gateway agent, if it is a vLLM one: turns and replies are told by it.
+    def self.gateway_llm?(llm_id)
       gateway_llm_id = gateway_llm_model_id
-      gateway_llm_id.present? && llm_model&.id == gateway_llm_id
+      return false if gateway_llm_id.blank? || llm_id.to_s != gateway_llm_id.to_s
+
+      LlmModel.where(id: gateway_llm_id, provider: VLLM_PROVIDER).exists?
     end
 
     def self.gateway_llm_model_id
-      agent = AiAgent.find_by(id: SiteSetting.wb_ask_ai_link_agent_id.presence)
+      agent = AiAgent.find_by_id_from_cache(SiteSetting.wb_ask_ai_link_agent_id.presence)
       return if agent.blank?
 
       (agent.default_llm_id.presence || SiteSetting.ai_default_llm_model.presence)&.to_i

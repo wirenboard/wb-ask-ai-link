@@ -61,7 +61,7 @@ after_initialize do
     include_condition: -> { SiteSetting.wb_ask_ai_link_enabled && scope.user.present? },
   ) { WbAskAiLink::Consent.requested_post_id(object.topic.id, scope.user) }
 
-  # The same rule as the rating comment; Discourse AI preloads the agent field in a topic.
+  # The same rule as the rating comment; Discourse AI preloads the model field in a topic.
   add_to_serializer(
     :post,
     :wb_ask_ai_link_gateway_reply,
