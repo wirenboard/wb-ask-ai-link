@@ -28,6 +28,7 @@ RSpec.describe WbAskAiLink::ConsentController do
       "required" => true,
       "granted" => true,
       "version" => "2026-11",
+      "asked" => false,
     )
     expect(consent_group.users).to include(user)
     expect(JSON.parse(user.reload.custom_fields["wb_ask_ai_link_consent"])).to include(
@@ -65,5 +66,56 @@ RSpec.describe WbAskAiLink::ConsentController do
   it "refuses anonymous users" do
     get "/wb-ask-ai-link/consent.json"
     expect(response.status).to eq(403)
+  end
+
+  context "with a dialog post that waits for consent" do
+    fab!(:gateway_model, :vllm_model)
+    fab!(:agent) do
+      Fabricate(
+        :ai_agent,
+        default_llm: gateway_model,
+        allowed_group_ids: [Group::AUTO_GROUPS[:everyone]],
+      ).tap(&:ensure_user!)
+    end
+    fab!(:author) { Fabricate(:user, refresh_auto_groups: true) }
+    fab!(:topic) { Fabricate(:topic, user: author) }
+    fab!(:question) { Fabricate(:post, topic:, user: author) }
+
+    before do
+      SiteSetting.wb_ask_ai_link_agent_id = agent.id
+      SiteSetting.ai_bot_allowed_groups = Group::AUTO_GROUPS[:trust_level_0].to_s
+      SiteSetting.ai_bot_enabled = true
+      SiteSetting.wb_ask_ai_link_consent_group = consent_group.id.to_s
+      topic.upsert_custom_fields(WbAskAiLink::DIALOG_AGENT_FIELD => agent.id)
+      sign_in(author)
+    end
+
+    def gateway_jobs
+      Jobs::WbAskAiLinkReply.jobs.map { |job| job["args"].first["post_id"] }
+    end
+
+    it "sends the waiting post to the bot along with the consent" do
+      waiting = PostCreator.create!(author, topic_id: topic.id, raw: "А что проверить дальше?")
+      expect(gateway_jobs).to be_empty
+
+      post "/wb-ask-ai-link/consent.json", params: { version: "1", post_id: waiting.id }
+
+      expect(response.parsed_body).to include("granted" => true, "asked" => true)
+      expect(gateway_jobs).to eq([waiting.id])
+    end
+
+    it "sends neither a post without a kept request nor one in another user's topic" do
+      foreign_topic = Fabricate(:topic)
+      foreign_topic.upsert_custom_fields(WbAskAiLink::DIALOG_AGENT_FIELD => agent.id)
+      foreign = Fabricate(:post, topic: foreign_topic, user: author)
+      WbAskAiLink::Consent.remember_request(foreign)
+      unasked = Fabricate(:post, topic:, user: author)
+
+      [foreign, unasked].each do |waiting|
+        post "/wb-ask-ai-link/consent.json", params: { version: "1", post_id: waiting.id }
+        expect(response.parsed_body).to include("granted" => true, "asked" => false)
+      end
+      expect(gateway_jobs).to be_empty
+    end
   end
 end
