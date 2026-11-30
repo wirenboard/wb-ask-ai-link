@@ -18,8 +18,12 @@ module ::WbAskAiLink
         raise Discourse::InvalidParameters.new(:version)
       end
 
+      # Read before the consent, which drops the request.
+      waiting = Consent.waiting_post(params[:post_id], current_user)
       Consent.give!(current_user)
-      render json: Consent.state(current_user)
+      # The client repeats the button itself; a dialog post that waited goes to the bot from here.
+      asked = waiting.present? && Dialog.continue(waiting).in?(%i[queued already])
+      render json: Consent.state(current_user).merge(asked:)
     end
 
     def destroy

@@ -80,6 +80,14 @@ module ::WbAskAiLink
       Discourse.redis.hget(request_key(user.id), topic_id.to_s)&.to_i
     end
 
+    # The author's post in their own topic whose request for this consent is still kept.
+    def self.waiting_post(post_id, user)
+      post = Post.includes(:topic).find_by(id: post_id) if post_id.present?
+      return if post&.topic.blank? || post.user_id != user.id || post.topic.user_id != user.id
+
+      post if requested_post_id(post.topic_id, user) == post.id
+    end
+
     def self.request_key(user_id)
       "#{REQUEST_PREFIX}#{user_id}"
     end
