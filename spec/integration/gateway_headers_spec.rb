@@ -53,9 +53,8 @@ RSpec.describe "Gateway headers on a bot reply" do
   end
 
   describe "turn events" do
-    def turn_events(&block)
-      channel = WbAskAiLink::TurnEvents.channel(question.topic_id)
-      MessageBus.track_publish(channel, &block).map(&:data)
+    def turn_events(topic_id = question.topic_id, &block)
+      MessageBus.track_publish(WbAskAiLink::TurnEvents.channel(topic_id), &block).map(&:data)
     end
 
     it "publishes started, then answered with the bot reply, and clears the turn" do
@@ -125,15 +124,13 @@ RSpec.describe "Gateway headers on a bot reply" do
       stub_request(:post, gateway_model.url).to_return(status: 200, body: streamed_answer)
 
       events =
-        MessageBus
-          .track_publish(WbAskAiLink::TurnEvents.channel(private_topic.id)) do
-            DiscourseAi::AiBot::Playground.reply_to_post(
-              post: private_question,
-              agent_id: agent.id,
-              stream_reply: true,
-            )
-          end
-          .map(&:data)
+        turn_events(private_topic.id) do
+          DiscourseAi::AiBot::Playground.reply_to_post(
+            post: private_question,
+            agent_id: agent.id,
+            stream_reply: true,
+          )
+        end
 
       reply = private_topic.posts.last
       expect(events.map { |event| event["event"] }).to eq(%w[started answered])
@@ -141,8 +138,27 @@ RSpec.describe "Gateway headers on a bot reply" do
       expect(reply.raw).to include("Ответ шлюза")
     end
 
-    it "publishes no answered for a reply of another agent" do
+    it "publishes answered for another agent that answers through the gateway model" do
       other_agent = Fabricate(:ai_agent, default_llm: gateway_model).tap(&:ensure_user!)
+      private_topic = Fabricate(:private_message_topic, user: author)
+      private_topic.topic_allowed_users.create!(user: other_agent.user)
+      private_question = Fabricate(:post, topic: private_topic, user: author)
+      stub_request(:post, gateway_model.url).to_return(status: 200, body: streamed_answer)
+
+      events =
+        turn_events(private_topic.id) do
+          DiscourseAi::AiBot::Playground.reply_to_post(
+            post: private_question,
+            agent_id: other_agent.id,
+            stream_reply: true,
+          )
+        end
+
+      expect(events.map { |event| event["event"] }).to eq(%w[started answered])
+      expect(events.last).to include("reply_post_id" => private_topic.posts.last.id)
+    end
+
+    it "publishes no answered for a reply of the gateway agent through another model" do
       WbAskAiLink::TurnEvents.started(
         "request_id" => SecureRandom.uuid,
         "topic_id" => question.topic_id,
@@ -153,11 +169,12 @@ RSpec.describe "Gateway headers on a bot reply" do
       events =
         turn_events do
           PostCreator.create!(
-            other_agent.user,
+            agent.user,
             topic_id: question.topic_id,
-            raw: "Ответ другого агента",
+            raw: "Ответ другой модели",
             custom_fields: {
-              DiscourseAi::AiBot::POST_AI_AGENT_ID_FIELD => other_agent.id,
+              DiscourseAi::AiBot::POST_AI_AGENT_ID_FIELD => agent.id,
+              DiscourseAi::AiBot::POST_AI_LLM_MODEL_ID_FIELD => Fabricate(:llm_model).id,
             },
           )
         end

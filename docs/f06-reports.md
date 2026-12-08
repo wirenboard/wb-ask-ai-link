@@ -10,6 +10,9 @@ Discourse AI (`ai_api_audit_logs`, по умолчанию хранится 180 
 (`/g/<группа>/reports`) или присылать по расписанию автоматизацией
 «Recurring Data Explorer result PM».
 
+Ответ шлюза — пост бота на модели агента связи (поле `ai_llm_model_id`), какой бы
+агент его ни написал; это та же проверка, по которой связь показывает блок оценки.
+
 Инженер в отчётах — участник групп `wb_ask_ai_link_context_groups`,
 написавший в теме обычный пост. Оценка — текущая реакция автора темы из
 пары `wb_ask_ai_feedback_reactions` плагина интерфейса `wb-ask-ai-ui`.
@@ -25,7 +28,16 @@ Discourse AI (`ai_api_audit_logs`, по умолчанию хранится 180 
 
 WITH settings AS (
   SELECT
-    (SELECT value FROM site_settings WHERE name = 'wb_ask_ai_link_agent_id') AS agent_id,
+    (
+      SELECT model.id::text
+      FROM ai_agents agent
+      JOIN llm_models model ON model.id = COALESCE(
+        agent.default_llm_id,
+        NULLIF((SELECT value FROM site_settings WHERE name = 'ai_default_llm_model'), '')::bigint
+      )
+      WHERE agent.id::text = (SELECT value FROM site_settings WHERE name = 'wb_ask_ai_link_agent_id')
+        AND model.provider = 'vllm'
+    ) AS llm_id,
     string_to_array(
       (SELECT value FROM site_settings WHERE name = 'wb_ask_ai_link_context_groups'), '|'
     )::int[] AS engineer_groups,
@@ -44,8 +56,8 @@ answers AS (
   SELECT p.id, p.topic_id, t.user_id AS asker_id, r.reaction_value
   FROM posts p
   JOIN topics t ON t.id = p.topic_id AND t.deleted_at IS NULL
-  JOIN post_custom_fields agent ON agent.post_id = p.id AND agent.name = 'ai_agent_id'
-  JOIN settings ON agent.value = settings.agent_id
+  JOIN post_custom_fields llm ON llm.post_id = p.id AND llm.name = 'ai_llm_model_id'
+  JOIN settings ON llm.value = settings.llm_id
   JOIN period ON p.created_at >= period.since AND p.created_at < period.till
   LEFT JOIN discourse_reactions_reaction_users ru ON ru.post_id = p.id AND ru.user_id = t.user_id
   LEFT JOIN discourse_reactions_reactions r ON r.id = ru.reaction_id
@@ -105,7 +117,16 @@ SELECT
 
 WITH settings AS (
   SELECT
-    (SELECT value FROM site_settings WHERE name = 'wb_ask_ai_link_agent_id') AS agent_id,
+    (
+      SELECT model.id::text
+      FROM ai_agents agent
+      JOIN llm_models model ON model.id = COALESCE(
+        agent.default_llm_id,
+        NULLIF((SELECT value FROM site_settings WHERE name = 'ai_default_llm_model'), '')::bigint
+      )
+      WHERE agent.id::text = (SELECT value FROM site_settings WHERE name = 'wb_ask_ai_link_agent_id')
+        AND model.provider = 'vllm'
+    ) AS llm_id,
     string_to_array(
       (SELECT value FROM site_settings WHERE name = 'wb_ask_ai_link_context_groups'), '|'
     )::int[] AS engineer_groups,
@@ -145,8 +166,8 @@ SELECT
   ) AS engineer_joined
 FROM posts p
 JOIN topics t ON t.id = p.topic_id AND t.deleted_at IS NULL
-JOIN post_custom_fields agent ON agent.post_id = p.id AND agent.name = 'ai_agent_id'
-JOIN settings ON agent.value = settings.agent_id
+JOIN post_custom_fields llm ON llm.post_id = p.id AND llm.name = 'ai_llm_model_id'
+JOIN settings ON llm.value = settings.llm_id
 JOIN period ON p.created_at >= period.since AND p.created_at < period.till
 LEFT JOIN discourse_reactions_reaction_users ru ON ru.post_id = p.id AND ru.user_id = t.user_id
 LEFT JOIN discourse_reactions_reactions r ON r.id = ru.reaction_id

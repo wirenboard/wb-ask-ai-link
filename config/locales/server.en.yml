@@ -1,7 +1,7 @@
 en:
   site_settings:
     wb_ask_ai_link_enabled: "Connect Discourse AI to an external agent gateway: trusted IDs in request headers, progress events, stop, consent check, dialog continuation and AI footer."
-    wb_ask_ai_link_agent_id: "AI agent served by the gateway."
+    wb_ask_ai_link_agent_id: "AI agent served by the gateway. The gateway is this agent's model, whichever agent answers through it."
     wb_ask_ai_link_consent_group: "Group of users who gave consent to use the agent. Leave empty to skip the consent check."
     wb_ask_ai_link_consent_version: "Version of the consent text. Raise it when the text changes: earlier consent stops counting and users are asked again."
     wb_ask_ai_link_stop_groups: "Groups allowed to stop any running request, in addition to the author of the post being answered."

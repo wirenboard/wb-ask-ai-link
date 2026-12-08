@@ -194,11 +194,11 @@ module ::WbAskAiLink
       end
     end
 
+    # A reply of the gateway model, whichever agent posted it.
     def self.gateway_reply?(custom_fields)
       return false if !SiteSetting.wb_ask_ai_link_enabled
 
-      agent_id = custom_fields.to_h[DiscourseAi::AiBot::POST_AI_AGENT_ID_FIELD]
-      agent_id.present? && agent_id.to_s == SiteSetting.wb_ask_ai_link_agent_id.to_s
+      Turn.gateway_llm?(custom_fields.to_h[DiscourseAi::AiBot::POST_AI_LLM_MODEL_ID_FIELD])
     end
   end
 end

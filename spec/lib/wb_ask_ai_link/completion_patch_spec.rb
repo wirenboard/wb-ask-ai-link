@@ -398,7 +398,8 @@ RSpec.describe WbAskAiLink::CompletionPatch do
       expect(DiscourseAi::RequestHeaders::Context.members).to include(:feature_context)
       expect(DiscourseAi::Completions::Prompt.instance_methods).to include(:topic_id, :post_id)
       expect(DiscourseAi::Completions::Endpoints::Base::CompletionFailed).to be < StandardError
-      expect(DiscourseAi::AiBot::POST_AI_AGENT_ID_FIELD).to eq("ai_agent_id")
+      expect(DiscourseAi::AiBot::POST_AI_LLM_MODEL_ID_FIELD).to eq("ai_llm_model_id")
+      expect(AiAgent).to respond_to(:find_by_id_from_cache)
     end
   end
 end

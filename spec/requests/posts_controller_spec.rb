@@ -417,7 +417,9 @@ RSpec.describe WbAskAiLink::PostsController do
   describe "#feedback" do
     fab!(:answer) do
       Fabricate(:post, topic:, user: agent.user).tap do |post|
-        post.upsert_custom_fields(DiscourseAi::AiBot::POST_AI_AGENT_ID_FIELD => agent.id)
+        post.upsert_custom_fields(
+          DiscourseAi::AiBot::POST_AI_LLM_MODEL_ID_FIELD => gateway_model.id,
+        )
       end
     end
 
@@ -474,7 +476,8 @@ RSpec.describe WbAskAiLink::PostsController do
       other_reply =
         Fabricate(:post, topic:, user: agent.user).tap do |post|
           post.upsert_custom_fields(
-            DiscourseAi::AiBot::POST_AI_AGENT_ID_FIELD => Fabricate(:ai_agent).id,
+            DiscourseAi::AiBot::POST_AI_AGENT_ID_FIELD => agent.id,
+            DiscourseAi::AiBot::POST_AI_LLM_MODEL_ID_FIELD => Fabricate(:llm_model).id,
           )
         end
 

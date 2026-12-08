@@ -38,6 +38,17 @@ RSpec.describe WbAskAiLink::TurnEvents do
     expect(described_class.visible_turns(topic.id, admin.guardian).size).to eq(2)
   end
 
+  it "counts a reply as the gateway's by the gateway agent's model, only a vLLM one" do
+    gateway_model = Fabricate(:vllm_model)
+    SiteSetting.wb_ask_ai_link_agent_id = Fabricate(:ai_agent, default_llm: gateway_model).id
+    fields = { DiscourseAi::AiBot::POST_AI_LLM_MODEL_ID_FIELD => gateway_model.id }
+    expect(described_class.gateway_reply?(fields)).to eq(true)
+    expect(described_class.gateway_reply?(fields.transform_values(&:to_s))).to eq(true)
+
+    gateway_model.update!(provider: "open_ai")
+    expect(described_class.gateway_reply?(fields)).to eq(false)
+  end
+
   it "keeps a stopped turn until its partial answer is posted" do
     turn = start_turn(question)
     described_class.from_gateway(turn, "stopped", { "reason" => "user" })
