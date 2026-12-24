@@ -23,6 +23,7 @@ RSpec.describe "Personal messages to the gateway agent" do
     SiteSetting.ai_bot_enabled = true
     WbAskAiLink::RequestHeadersProvider.register!
     Jobs.run_immediately!
+    allow(WbAskAiLink::Reply).to receive(:sleep)
     stub_gateway
   end
 
@@ -92,6 +93,14 @@ RSpec.describe "Personal messages to the gateway agent" do
         ["user", "#{author.username}: Питание есть, индикатор горит"],
       ],
     )
+  end
+
+  it "sends the message as other plugins left it soon after its creation" do
+    rewritten = "Архив перенесён в заметку для сотрудников"
+    allow(WbAskAiLink::Reply).to receive(:sleep) { Post.last.update!(raw: rewritten) }
+
+    expect(bot_texts(start.topic)).to eq(["Ответ шлюза"])
+    expect(dialog(requests.sole)).to eq([["user", "#{author.username}: #{rewritten}"]])
   end
 
   it "names the dialog by its first message when the gateway gives no title" do

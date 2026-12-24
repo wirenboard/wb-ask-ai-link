@@ -13,7 +13,9 @@ module ::WbAskAiLink
     # The gateway tells a personal message from a whisper by its form, a message with a role
     # per post. A stream would leave an empty post when the link refuses the turn.
     def reply_to(post, **options, &block)
-      return super if !wb_ask_ai_link_agent? || !post.topic.private_message?
+      return super if !wb_ask_ai_link_agent?
+      return if !Reply.settle(post)
+      return super if !post.topic.private_message?
 
       options = options.merge(context_style: nil, stream_reply: false)
       return super(post, **options, &block) if !Reply.personal_dialog?(post.topic)

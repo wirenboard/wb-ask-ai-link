@@ -8,6 +8,7 @@ module ::WbAskAiLink
     REPLY_LOCK_PREFIX = "discourse_ai:reply:topic:"
     STOP_TIMEOUT = 5
     STOPS_PER_MINUTE = 10
+    SETTLE_SECONDS = 5
     RUN_VARIABLE = :wb_ask_ai_link_run
 
     def self.agent
@@ -115,6 +116,17 @@ module ::WbAskAiLink
           abandon(post, "error") if current?(post.id, token) && TurnEvents.queued?(post)
         end
       end
+    end
+
+    # Waits while other plugins rewrite a new post: Discourse AI adds an error to the answer when
+    # the post changed meanwhile. Returns false when the post is gone.
+    def self.settle(post)
+      left = SETTLE_SECONDS - (Time.zone.now - post.created_at)
+      return true if left <= 0
+
+      sleep(left)
+      post.reload
+      !post.trashed? && post.topic.present?
     end
 
     # Returns :stopped for a queued turn, :forwarded, :failed or nil when nothing runs.

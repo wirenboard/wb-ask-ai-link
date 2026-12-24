@@ -21,6 +21,7 @@ RSpec.describe "Gateway headers on a bot reply" do
     enable_current_plugin
     SiteSetting.wb_ask_ai_link_agent_id = agent.id
     WbAskAiLink::RequestHeadersProvider.register!
+    allow(WbAskAiLink::Reply).to receive(:sleep)
   end
 
   it "identifies the author of the answered post, not the bot" do
@@ -50,6 +51,42 @@ RSpec.describe "Gateway headers on a bot reply" do
       DiscourseAi::AiBot::Playground.reply_to_post(post: question, agent_id: agent.id)
     }.not_to change { Post.count }
     expect(gateway).not_to have_been_requested
+  end
+
+  describe "a new post" do
+    before { freeze_time }
+
+    def reply_after(age, &during_pause)
+      question.update!(created_at: age.ago)
+      allow(WbAskAiLink::Reply).to receive(:sleep, &during_pause)
+      gateway = stub_request(:post, gateway_model.url).to_return(status: 200, body: streamed_answer)
+      DiscourseAi::AiBot::Playground.reply_to_post(post: question, agent_id: agent.id)
+      gateway
+    end
+
+    it "is answered as other plugins left it five seconds after its creation" do
+      rewritten = "Архив перенесён в заметку для сотрудников"
+      gateway = reply_after(2.seconds) { Post.find(question.id).update!(raw: rewritten) }
+
+      expect(WbAskAiLink::Reply).to have_received(:sleep).with(3.0)
+      expect(gateway.with(body: /#{rewritten}/)).to have_been_requested
+      expect(question.topic.posts.last.raw).to eq("Ответ шлюза")
+    end
+
+    it "is answered at once when it is older" do
+      expect(reply_after(5.seconds)).to have_been_requested
+      expect(WbAskAiLink::Reply).not_to have_received(:sleep)
+    end
+
+    it "gets neither an answer nor an error when it or its topic is deleted meanwhile" do
+      gateway = reply_after(1.second) { Post.find(question.id).trash! }
+      expect(gateway).not_to have_been_requested
+
+      Post.with_deleted.find(question.id).recover!
+      gateway = reply_after(1.second) { Topic.find(question.topic_id).trash! }
+      expect(gateway).not_to have_been_requested
+      expect(Post.where(user_id: agent.user_id).pluck(:raw)).to be_empty
+    end
   end
 
   describe "turn events" do
