@@ -58,9 +58,10 @@ module ::WbAskAiLink
       group
     end
 
-    # Discourse AI keeps silent on such a call, so the author is asked for consent instead.
+    # Discourse AI keeps silent on such a call, so the author is asked for consent instead;
+    # in a personal dialog Dialog asks.
     def self.check_call(post)
-      return if !required?
+      return if !required? || post.topic.blank? || Reply.personal_dialog?(post.topic)
 
       bot_user_id = Reply.agent&.user_id
       return if bot_user_id.blank? || post.user_id == bot_user_id

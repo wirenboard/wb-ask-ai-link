@@ -33,12 +33,24 @@ module ::WbAskAiLink
       topic = post&.topic
       return false if topic.blank? || user.blank?
       return false if !SiteSetting.discourse_ai_enabled || !SiteSetting.ai_bot_enabled
-      return false if topic.private_message? || topic.closed? || topic.archived?
+      return false if topic.closed? || topic.archived?
+      return false if topic.private_message? && !personal_dialog?(topic)
       return false if post.hidden? || post.post_type != Post.types[:regular]
       return false if !user.guardian.can_see?(post)
       return false if !user.guardian.can_create_post_on_topic?(topic)
 
       LlmModel.find_by(id: Turn.gateway_llm_model_id)&.provider == Turn::VLLM_PROVIDER
+    end
+
+    # Discourse AI marks a dialog opened with its bot; other personal messages are left to it.
+    def self.personal_dialog?(topic)
+      return false if !topic.private_message?
+      return false if topic.custom_fields[DiscourseAi::AiBot::TOPIC_AI_BOT_PM_FIELD].blank?
+
+      bot_agent = agent
+      return false if !bot_agent&.allow_personal_messages
+
+      topic.topic_allowed_users.exists?(user_id: bot_agent.user_id)
     end
 
     # Both Discourse AI locks: the agent groups and ai_bot_allowed_groups.
@@ -92,7 +104,12 @@ module ::WbAskAiLink
 
         begin
           Thread.current.thread_variable_set(RUN_VARIABLE, [post.id, token])
-          DiscourseAi::AiBot::Playground.reply_to_post(post:, agent_id: agent.id)
+          # Discourse AI sets a title only for a personal message, after the first answer.
+          DiscourseAi::AiBot::Playground.reply_to_post(
+            post:,
+            agent_id: agent.id,
+            auto_set_title: true,
+          )
         ensure
           Thread.current.thread_variable_set(RUN_VARIABLE, nil)
           abandon(post, "error") if current?(post.id, token) && TurnEvents.queued?(post)

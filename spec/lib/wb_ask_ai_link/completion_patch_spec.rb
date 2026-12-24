@@ -399,6 +399,14 @@ RSpec.describe WbAskAiLink::CompletionPatch do
       expect(DiscourseAi::Completions::Prompt.instance_methods).to include(:topic_id, :post_id)
       expect(DiscourseAi::Completions::Endpoints::Base::CompletionFailed).to be < StandardError
       expect(DiscourseAi::AiBot::POST_AI_AGENT_ID_FIELD).to eq("ai_agent_id")
+
+      hand_over =
+        DiscourseAi::AiBot::Playground.instance_method(:update_playground_with).super_method
+      expect(hand_over.owner).to eq(DiscourseAi::AiBot::Playground)
+      expect(hand_over.parameters).to eq([%i[req post], %i[key authorization_user]])
+      expect(
+        DiscourseAi::AiBot::Playground.instance_method(:reply_to_unlocked).parameters,
+      ).to include(%i[key context_style], %i[key stream_reply], %i[key existing_reply_post])
     end
   end
 end

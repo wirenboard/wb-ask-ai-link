@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 module ::WbAskAiLink
-  # The only override of Discourse AI internals: attaches the gateway turn to feature_context,
-  # drops a turn the link refuses and reports the turn as failed when the request fails.
+  # Attaches the gateway turn to feature_context, drops a turn the link refuses and reports
+  # the turn as failed when the request fails.
   module CompletionPatch
     def perform_completion!(
       dialect,
