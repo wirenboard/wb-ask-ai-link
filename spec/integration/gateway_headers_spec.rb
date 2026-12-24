@@ -42,6 +42,124 @@ RSpec.describe "Gateway headers on a bot reply" do
     expect(question.topic.posts.last.user).to eq(agent.user)
   end
 
+  describe "files moved to a staff whisper" do
+    fab!(:stranger, :user)
+
+    before { SiteSetting.authorized_extensions = "zip" }
+
+    def upload_of(user, uploaders: [])
+      Fabricate(:upload, user:, uploaders:, extension: "zip", original_filename: "diag.zip")
+    end
+
+    # The whisper as discourse-file-attachment-whisper posts it.
+    def move(*uploads, topic: question.topic, user: Discourse.system_user, whisper: true)
+      links =
+        uploads.map { |upload| "<a class=\"attachment\" href=\"#{upload.short_path}\">diag</a>" }
+      PostCreator.create!(
+        user,
+        topic_id: topic.id,
+        post_type: Post.types[whisper ? :whisper : :regular],
+        raw: "Link #1<br>#{links.join("<br><br>")}<br><br>",
+        whisper:,
+        skip_validations: true,
+      )
+    end
+
+    def sent_headers
+      captured = nil
+      stub_request(:post, gateway_model.url)
+        .with { |request| captured = request.headers }
+        .to_return(status: 200, body: streamed_answer)
+      DiscourseAi::AiBot::Playground.reply_to_post(post: question, agent_id: agent.id)
+      captured
+    end
+
+    def sent_attachments
+      sent_headers["X-Ask-Ai-Attachments"]
+    end
+
+    def names(*uploads)
+      uploads.map { |upload| File.basename(upload.short_path) }.join(",")
+    end
+
+    it "sends the files of the users the gateway may read, in topic order" do
+      first, second, third = Array.new(3) { upload_of(author) }
+      move(first, second)
+      move(upload_of(stranger), third)
+      move(first)
+
+      expect(sent_attachments).to eq(names(second, third, first))
+    end
+
+    it "sends the files of an engineer from the context groups" do
+      engineer = Fabricate(:user)
+      SiteSetting.wb_ask_ai_link_context_groups =
+        Fabricate(:group).tap { |group| group.add(engineer) }.id.to_s
+      Fabricate(:post, topic: question.topic, user: engineer)
+      upload = upload_of(engineer)
+      move(upload)
+
+      expect(sent_attachments).to eq(names(upload))
+    end
+
+    it "sends a file another user had uploaded before" do
+      upload = upload_of(stranger, uploaders: [author])
+      move(upload)
+
+      expect(sent_attachments).to eq(names(upload))
+    end
+
+    it "sends a file that only the upload itself links to its owner" do
+      upload = upload_of(author)
+      UserUpload.where(upload:).delete_all
+      move(upload)
+
+      expect(sent_attachments).to eq(names(upload))
+    end
+
+    it "keeps the turn headers when the files cannot be found" do
+      allow(WbAskAiLink::Turn).to receive(:moved_attachments).and_raise(
+        ActiveRecord::StatementInvalid,
+      )
+
+      expect(sent_headers).to include("X-Ask-Ai-Post-Id" => question.id.to_s)
+      expect(sent_headers).not_to include("X-Ask-Ai-Attachments")
+    end
+
+    it "takes neither other posts nor other topics nor a deleted whisper" do
+      move(upload_of(author), whisper: false)
+      move(upload_of(author), user: Fabricate(:admin))
+      move(upload_of(author), topic: Fabricate(:post, user: author).topic)
+      PostDestroyer.new(Discourse.system_user, move(upload_of(author)), context: "spec").destroy
+
+      expect(sent_attachments).to be_nil
+    end
+
+    it "takes no files of a user named as the bot label" do
+      label_user = Fabricate(:user, username: WbAskAiLink::Turn::BOT_USERNAME_LABEL)
+      move(upload_of(label_user))
+
+      expect(sent_attachments).to be_nil
+    end
+
+    it "keeps the last files within the limit" do
+      stub_const(WbAskAiLink::Turn, "MAX_ATTACHMENTS", 2) do
+        first, second, third = Array.new(3) { upload_of(author) }
+        move(first, second, third)
+
+        expect(sent_attachments).to eq(names(second, third))
+      end
+    end
+
+    it "keeps the names of the files out of the Discourse AI log" do
+      upload = upload_of(author)
+      move(upload)
+
+      expect(sent_attachments).to eq(names(upload))
+      expect(AiApiAuditLog.last.attributes.to_json).not_to include(upload.base62_sha1)
+    end
+  end
+
   it "sends nothing and posts no reply for a caller without consent" do
     SiteSetting.wb_ask_ai_link_consent_group = Fabricate(:group).id.to_s
     gateway = stub_request(:post, gateway_model.url).to_return(status: 200, body: streamed_answer)

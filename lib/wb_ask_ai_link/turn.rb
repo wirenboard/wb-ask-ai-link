@@ -10,6 +10,7 @@ module ::WbAskAiLink
     BOT_USERNAME_LABEL = "User"
     REDIS_PREFIX = "wb_ask_ai_link:request:"
     CLOSED_PREFIX = "wb_ask_ai_link:closed:"
+    MAX_ATTACHMENTS = 50
 
     def self.attach(llm_model, dialect, user, feature_name, feature_context)
       return feature_context if !applies?(llm_model, feature_name)
@@ -69,6 +70,30 @@ module ::WbAskAiLink
         .where(id: poster_ids)
         .where(id: GroupUser.where(group_id: group_ids).select(:user_id))
         .pluck(:username)
+    end
+
+    # Short URL names of the files discourse-file-attachment-whisper moved from posts to staff
+    # whispers. A whisper does not name the post, so the owner of the file decides.
+    def self.moved_attachments(turn)
+      usernames = Array(turn["context_usernames"]) - [BOT_USERNAME_LABEL]
+      owners = User.where(username: usernames).select(:id)
+      whispers =
+        Post.where(
+          topic_id: turn["topic_id"],
+          user_id: Discourse::SYSTEM_USER_ID,
+          post_type: Post.types[:whisper],
+        )
+      # The same file from another user is the same upload, noted only in user_uploads.
+      Upload
+        .where(user_id: owners)
+        .or(Upload.where(id: UserUpload.where(user_id: owners).select(:upload_id)))
+        .joins(:upload_references)
+        .where(upload_references: { target_type: "Post", target_id: whispers.select(:id) })
+        .order("upload_references.target_id DESC, upload_references.id DESC")
+        .map { |upload| File.basename(upload.short_path) }
+        .uniq
+        .first(MAX_ATTACHMENTS)
+        .reverse
     end
 
     # A turn of a user without consent, or of a reply whose ask a stop replaced meanwhile.
