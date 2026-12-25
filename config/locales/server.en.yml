@@ -8,7 +8,7 @@ en:
     wb_ask_ai_link_context_groups: "Groups whose public posts in the topic are passed to the model together with the author's posts, e.g. support engineers. A post by a member also stops the automatic replies of a dialog. Leave empty to pass no engineers: only the caller, the topic author of a dialog and the bot replies."
     wb_ask_ai_link_gateway_url: "Base URL of the agent gateway, used to forward stop requests."
     wb_ask_ai_link_request_ttl_minutes: "How long a request ID is accepted for gateway events, in minutes."
-    wb_ask_ai_link_continue_dialog: "Reply to new posts by the topic author without a mention until the topic is closed, archived or solved, or an engineer from the context groups writes in it."
+    wb_ask_ai_link_continue_dialog: "Reply to new posts by the topic author without a mention until the topic is closed, archived or solved, or an engineer from the context groups writes in it. Does not affect personal messages: there the bot replies to every message."
     wb_ask_ai_link_reply_footer: "AI footer the gateway appends to every reply of the agent. Leave empty for no footer."
   wb_ask_ai_link:
     errors:

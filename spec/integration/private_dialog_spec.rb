@@ -27,12 +27,12 @@ RSpec.describe "Personal messages to the gateway agent" do
     stub_gateway
   end
 
-  # Like the gateway: an answer for a turn, an empty text for the title request.
+  # Like the gateway: an empty text for the title request, an answer for the rest.
   def stub_gateway(status: 200, answer: "Ответ шлюза")
     stub_request(:post, gateway_model.url).to_return do |request|
-      turn = request.headers.key?("X-Ask-Ai-Request-Id")
-      requests << request if turn
-      { status:, body: turn ? streamed(answer) : { choices: [message: { content: "" }] }.to_json }
+      requests << request if request.headers.key?("X-Ask-Ai-Request-Id")
+      title = request.body.include?("titlebot")
+      { status:, body: title ? { choices: [message: { content: "" }] }.to_json : streamed(answer) }
     end
   end
 
@@ -105,6 +105,7 @@ RSpec.describe "Personal messages to the gateway agent" do
 
   it "names the dialog by its first message when the gateway gives no title" do
     expect(start.topic.reload.title).to eq("Реле WB-MR6C не щёлкает, что проверить?")
+    expect(WebMock).to have_requested(:post, gateway_model.url).with(body: /titlebot/).once
   end
 
   it "names the dialog when its first answer is to a later message" do
@@ -121,6 +122,27 @@ RSpec.describe "Personal messages to the gateway agent" do
     expect(topic.reload.title).to eq("Название от автора лички")
   end
 
+  it "posts nothing when a later message is stopped before its request" do
+    topic = start.topic
+    Jobs.run_later!
+    question = write(topic)
+    allow(WbAskAiLink::Reply).to receive(:sleep) { WbAskAiLink::Reply.stop(question) }
+
+    job = Jobs::WbAskAiLinkReply.jobs.sole["args"].first.symbolize_keys
+    expect { Jobs::WbAskAiLinkReply.new.execute(job) }.not_to change { bot_texts(topic) }
+    expect(requests.size).to eq(1)
+  end
+
+  it "keeps a long dialog without asking the gateway to compress it" do
+    gateway_model.update!(max_prompt_tokens: 8000)
+    topic = start.topic
+    6.times { |number| write(topic, raw: "Журнал #{number}: #{"реле щёлкнуло " * 150}") }
+
+    expect(bot_texts(topic).size).to eq(7)
+    expect(dialog(requests.last).map(&:last).join).to include("Журнал 4", "Журнал 5")
+    expect(WebMock).not_to have_requested(:post, gateway_model.url).with(body: /Summarize the/)
+  end
+
   it "asks for consent once instead of answering and posts nothing" do
     SiteSetting.wb_ask_ai_link_consent_group = consent_group.id.to_s
 
@@ -132,6 +154,22 @@ RSpec.describe "Personal messages to the gateway agent" do
     expect(question.topic.posts.count).to eq(1)
     expect(requests).to be_empty
     expect(WbAskAiLink::Consent.requested_post_id(question.topic_id, author)).to eq(question.id)
+  end
+
+  it "asks for consent again when the author lost the access along with it" do
+    SiteSetting.wb_ask_ai_link_consent_group = consent_group.id.to_s
+    agent.update!(allowed_group_ids: [consent_group.id])
+    WbAskAiLink::Consent.give!(author)
+    topic = start.topic
+    WbAskAiLink::Consent.revoke!(author)
+
+    events = events_of { write(topic, User.find(author.id)) }
+    expect(events.map { |event| event.data["event"] }).to eq(["consent_required"])
+    expect(requests.size).to eq(1)
+
+    guest = Fabricate(:user, refresh_auto_groups: true)
+    topic.topic_allowed_users.create!(user: guest)
+    expect(events_of { write(topic, guest) }).to be_empty
   end
 
   it "answers no guest and keeps silent once a guest wrote" do
@@ -159,14 +197,14 @@ RSpec.describe "Personal messages to the gateway agent" do
   describe "the retry button of Discourse AI" do
     fab!(:guest) { Fabricate(:user, refresh_auto_groups: true) }
 
-    def retry_answer(question, answer)
+    def retry_answer(question, answer, user: author)
       stub_gateway(answer: "Новый ответ")
       Jobs::CreateAiReply.new.execute(
         post_id: question.id,
         bot_user_id: agent.user_id,
         agent_id: agent.id,
         authorization_user_id: author.id,
-        visibility_user_id: author.id,
+        visibility_user_id: user.id,
         reply_post_id: answer.id,
       )
       answer.reload.raw
@@ -177,11 +215,25 @@ RSpec.describe "Personal messages to the gateway agent" do
       expect(retry_answer(topic.first_post, topic.posts.last)).to eq("Новый ответ")
     end
 
-    it "keeps the answer when the consent is withdrawn" do
+    it "keeps the name the author gave to the dialog" do
+      Jobs.run_later!
+      topic = start.topic
+      Jobs.run_immediately!
+      question = write(topic)
+      topic.reload.update!(title: "Название от автора лички")
+
+      expect(retry_answer(question, topic.posts.last)).to eq("Новый ответ")
+      expect(topic.reload.title).to eq("Название от автора лички")
+    end
+
+    it "keeps the answer when the consent is withdrawn, whoever presses the button" do
       topic = start.topic
       SiteSetting.wb_ask_ai_link_consent_group = consent_group.id.to_s
+      admin = Fabricate(:admin).tap { |user| WbAskAiLink::Consent.give!(user) }
 
-      expect(retry_answer(topic.first_post, topic.posts.last)).to eq("Ответ шлюза")
+      [author, admin].each do |user|
+        expect(retry_answer(topic.first_post, topic.posts.last, user:)).to eq("Ответ шлюза")
+      end
       expect(requests.size).to eq(1)
     end
 
@@ -223,6 +275,28 @@ RSpec.describe "Personal messages to the gateway agent" do
     expect { write(question.topic) }.not_to change { requests.size }
   end
 
+  it "answers in someone's correspondence with each post under its username, as in a topic" do
+    friend = Fabricate(:user, refresh_auto_groups: true)
+    topic = start(to: friend).topic
+    write(topic, friend, raw: "Адрес объекта: Лесная, 5")
+    write(topic, raw: "@#{agent.user.username} что проверить?")
+
+    expect(requests.sole.headers["X-Ask-Ai-Context-Usernames"]).to eq("#{author.username},User")
+    text = dialog(requests.sole).sole.last
+    # The gateway knows the form of a topic by these lines and drops posts of other usernames.
+    expect(text).to start_with("You are operating in a Discourse forum.")
+    expect(text).to include(
+      "\n\n#{friend.username}: (just now) Адрес объекта: Лесная, 5\n\n",
+      "Latest post is by #{author.username} who just posted:\n@#{agent.user.username} что проверить?",
+    )
+
+    first_call = start(to: friend, raw: "@#{agent.user.username} что проверить у реле?")
+    [topic, first_call.topic].each do |correspondence|
+      expect(bot_texts(correspondence)).to eq(["Ответ шлюза"])
+      expect(correspondence.reload.title).to eq("Личный разговор с ботом")
+    end
+  end
+
   it "leaves a call in someone's correspondence to Discourse AI, with the consent request" do
     friend = Fabricate(:user, refresh_auto_groups: true)
     topic = start(to: friend).topic
@@ -255,13 +329,22 @@ RSpec.describe "Personal messages to the gateway agent" do
 
     questions = [start(to: other_agent.user)]
     questions << write(start.topic, raw: "@#{other_agent.user.username} а ты что скажешь?")
+    run_replies
     expect(Jobs::WbAskAiLinkReply.jobs.size).to eq(1)
     SiteSetting.wb_ask_ai_link_enabled = false
     questions << start(raw: "Вопрос при выключенной связи")
+    run_replies
 
-    expect(Jobs::CreateAiReply.jobs.map { |job| job["args"].first["post_id"] }).to eq(
-      questions.map(&:id),
-    )
+    answers = questions.map { |question| question.topic.posts.last }
+    expect(answers.map(&:raw)).to all(eq("Ответ шлюза"))
+    expect(WbAskAiLink::Reply).not_to have_received(:sleep)
     expect(Jobs::WbAskAiLinkReply.jobs.size).to eq(1)
+  end
+
+  def run_replies
+    Jobs::CreateAiReply.jobs.each do |job|
+      Jobs::CreateAiReply.new.execute(job["args"].first.symbolize_keys)
+    end
+    Jobs::CreateAiReply.clear
   end
 end

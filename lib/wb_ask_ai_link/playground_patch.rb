@@ -10,21 +10,30 @@ module ::WbAskAiLink
       Dialog.continue(post)
     end
 
-    # The gateway tells a personal message from a whisper by its form, a message with a role
-    # per post. A stream would leave an empty post when the link refuses the turn.
+    # The gateway knows a personal dialog by its form, a message with a role per post. A stream
+    # would leave an empty post when the link refuses the turn.
     def reply_to(post, **options, &block)
       return super if !wb_ask_ai_link_agent?
-      return if !Reply.settle(post)
-      return super if !post.topic.private_message?
 
-      options = options.merge(context_style: nil, stream_reply: false)
-      return super(post, **options, &block) if !Reply.personal_dialog?(post.topic)
-      return if options[:existing_reply_post] && !Dialog.continues?(post)
+      # The post may be deleted while the reply waits for its turn, so the checks come after it.
+      Reply.in_turn(post.topic_id) do
+        # On a retry Discourse AI may name the user who pressed the button, not the author.
+        next if !Reply.settle(post) || !Consent.granted?(post.user)
+        next super(post, **options, &block) if !post.topic.private_message?
 
-      reply = super(post, **options, &block)
-      # Discourse AI names a dialog only by an answer to its first message.
-      title_playground(reply, post.user) if wb_ask_ai_link_untitled?(post, reply, options)
-      reply
+        options = options.merge(stream_reply: false)
+        if !Reply.personal_dialog?(post.topic)
+          # Only the form of a topic keeps the posts of other people apart, for the gateway to drop.
+          options = options.merge(context_style: :topic, auto_set_title: false)
+          next super(post, **options, &block)
+        end
+        next if options[:existing_reply_post] && !Dialog.continues?(post)
+
+        reply = super(post, **options, context_style: nil, &block)
+        # Discourse AI names a dialog only by an answer to its first message.
+        title_playground(reply, post.user) if wb_ask_ai_link_untitled?(post, reply, options)
+        reply
+      end
     end
 
     private

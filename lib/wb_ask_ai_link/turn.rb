@@ -5,6 +5,7 @@ module ::WbAskAiLink
   module Turn
     FEATURE_CONTEXT_KEY = "wb_ask_ai_link"
     BOT_FEATURE = "bot"
+    COMPRESSION_FEATURE = "context_compression"
     VLLM_PROVIDER = "vllm"
     # Discourse AI labels bot posts as "User" in topic history.
     BOT_USERNAME_LABEL = "User"
@@ -23,8 +24,11 @@ module ::WbAskAiLink
     end
 
     def self.applies?(llm_model, feature_name)
+      feature_name.to_s == BOT_FEATURE && gateway_model?(llm_model)
+    end
+
+    def self.gateway_model?(llm_model)
       return false if !SiteSetting.wb_ask_ai_link_enabled
-      return false if feature_name.to_s != BOT_FEATURE
       return false if llm_model&.provider != VLLM_PROVIDER
 
       gateway_llm_id = gateway_llm_model_id
