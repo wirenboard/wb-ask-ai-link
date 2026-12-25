@@ -28,7 +28,18 @@ module ::WbAskAiLink
       # Header values are ASCII, so the footer text goes percent-encoded.
       footer = SiteSetting.wb_ask_ai_link_reply_footer.presence
       headers["X-Ask-Ai-Reply-Footer"] = ERB::Util.url_encode(footer) if footer
+      # Read here, not kept in the turn: Discourse AI logs the turn, and a name opens the file.
+      attachments = moved_attachments(turn)
+      headers["X-Ask-Ai-Attachments"] = attachments.join(",") if attachments.present?
       headers
+    end
+
+    # A failure here must not drop the other headers: without them the gateway sees no turn.
+    def self.moved_attachments(turn)
+      Turn.moved_attachments(turn)
+    rescue StandardError => error
+      Discourse.warn_exception(error, message: "AI agent gateway could not find the moved files")
+      []
     end
 
     # Remembered here, not in the patch: providers run when the request is built, after the
