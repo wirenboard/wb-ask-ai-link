@@ -4,10 +4,10 @@ module ::WbAskAiLink
   # The button: one reply per post, run by the plugin's own job through reply_to_post.
   module Reply
     LOCK_PREFIX = "wb_ask_ai_link:post:"
-    # Discourse AI takes it around every reply in a topic; it is reentrant within a thread.
     REPLY_LOCK_PREFIX = "discourse_ai:reply:topic:"
     STOP_TIMEOUT = 5
     STOPS_PER_MINUTE = 10
+    SETTLE_SECONDS = 5
     RUN_VARIABLE = :wb_ask_ai_link_run
 
     def self.agent
@@ -33,12 +33,24 @@ module ::WbAskAiLink
       topic = post&.topic
       return false if topic.blank? || user.blank?
       return false if !SiteSetting.discourse_ai_enabled || !SiteSetting.ai_bot_enabled
-      return false if topic.private_message? || topic.closed? || topic.archived?
+      return false if topic.closed? || topic.archived?
+      return false if topic.private_message? && !personal_dialog?(topic)
       return false if post.hidden? || post.post_type != Post.types[:regular]
       return false if !user.guardian.can_see?(post)
       return false if !user.guardian.can_create_post_on_topic?(topic)
 
       LlmModel.find_by(id: Turn.gateway_llm_model_id)&.provider == Turn::VLLM_PROVIDER
+    end
+
+    # Discourse AI marks a dialog opened with its bot; other personal messages are left to it.
+    def self.personal_dialog?(topic)
+      return false if !topic.private_message?
+      return false if topic.custom_fields[DiscourseAi::AiBot::TOPIC_AI_BOT_PM_FIELD].blank?
+
+      bot_agent = agent
+      return false if !bot_agent&.allow_personal_messages
+
+      topic.topic_allowed_users.exists?(user_id: bot_agent.user_id)
     end
 
     # Both Discourse AI locks: the agent groups and ai_bot_allowed_groups.
@@ -85,19 +97,39 @@ module ::WbAskAiLink
       post = Post.includes(:topic).find_by(id: post_id)
       return if post.blank?
 
-      DiscourseAi::AiBot::ReplyLock.synchronize("#{REPLY_LOCK_PREFIX}#{post.topic_id}") do
+      in_turn(post.topic_id) do
         next if !current?(post.id, token)
         next abandon(post, "not_allowed") if !allowed?(post, post.user)
         next abandon(post, "not_allowed") if continuation && !Dialog.continues?(post)
 
         begin
           Thread.current.thread_variable_set(RUN_VARIABLE, [post.id, token])
-          DiscourseAi::AiBot::Playground.reply_to_post(post:, agent_id: agent.id)
+          # Discourse AI sets a title only for a personal message, by the answer to its first post.
+          DiscourseAi::AiBot::Playground.reply_to_post(
+            post:,
+            agent_id: agent.id,
+            auto_set_title: true,
+          )
         ensure
           Thread.current.thread_variable_set(RUN_VARIABLE, nil)
           abandon(post, "error") if current?(post.id, token) && TurnEvents.queued?(post)
         end
       end
+    end
+
+    # Discourse AI takes this lock around every reply in a topic; it is reentrant within a thread.
+    def self.in_turn(topic_id, &)
+      DiscourseAi::AiBot::ReplyLock.synchronize("#{REPLY_LOCK_PREFIX}#{topic_id}", &)
+    end
+
+    # Waits while other plugins rewrite a new post: Discourse AI adds an error to the answer when
+    # the post changed meanwhile. Returns false when the post is deleted.
+    def self.settle(post)
+      left = SETTLE_SECONDS - (Time.zone.now - post.created_at)
+      sleep(left) if left > 0
+      # An older post may have changed too: it was read before the reply waited for its turn.
+      post.reload
+      !post.trashed? && !post.user_deleted? && post.topic.present?
     end
 
     # Returns :stopped for a queued turn, :forwarded, :failed or nil when nothing runs.

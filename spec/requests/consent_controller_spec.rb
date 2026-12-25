@@ -104,6 +104,25 @@ RSpec.describe WbAskAiLink::ConsentController do
       expect(gateway_jobs).to eq([waiting.id])
     end
 
+    it "sends the first personal message to the bot along with the consent" do
+      agent.update!(allow_personal_messages: true)
+      waiting =
+        PostCreator.create!(
+          author,
+          title: "Личный разговор с ботом",
+          raw: "Реле не щёлкает, что проверить?",
+          archetype: Archetype.private_message,
+          target_usernames: agent.user.username,
+        )
+      expect(gateway_jobs).to be_empty
+
+      post "/wb-ask-ai-link/consent.json", params: { version: "1", post_id: waiting.id }
+
+      expect(response.parsed_body).to include("granted" => true, "asked" => true)
+      expect(gateway_jobs).to eq([waiting.id])
+      expect(Jobs::CreateAiReply.jobs).to be_empty
+    end
+
     it "sends neither a post without a kept request nor one in another user's topic" do
       foreign_topic = Fabricate(:topic)
       foreign_topic.upsert_custom_fields(WbAskAiLink::DIALOG_AGENT_FIELD => agent.id)

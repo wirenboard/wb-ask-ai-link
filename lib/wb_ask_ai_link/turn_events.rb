@@ -77,12 +77,11 @@ module ::WbAskAiLink
       true
     end
 
-    # In private messages the bot first creates an empty post and fills it by an edit.
     def self.reply_created(post, opts)
-      answered(post) if post.raw.present? && gateway_reply?(opts.to_h[:custom_fields])
+      answered(post) if gateway_reply?(opts.to_h[:custom_fields])
     end
 
-    # Retry and private messages land the answer by a bot edit; bot users have negative IDs.
+    # Retry lands the answer by a bot edit; bot users have negative IDs.
     def self.reply_edited(post)
       return if !post.user_id.to_i.negative? || !post.last_editor_id.to_i.negative?
 

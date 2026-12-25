@@ -8,7 +8,8 @@ module ::WbAskAiLink
     def self.post_created(post, opts)
       topic = post.topic
       return if topic.blank? || post.user_id != topic.user_id || opts.to_h[:skip_validations]
-      return if post.post_type != Post.types[:regular]
+      # A personal dialog comes from Discourse AI, see PlaygroundPatch.
+      return if topic.private_message? || post.post_type != Post.types[:regular]
 
       agent = Reply.agent
       return if agent&.user_id.blank?
@@ -18,6 +19,10 @@ module ::WbAskAiLink
       else
         continue(post)
       end
+    end
+
+    def self.gateway_agent?(agent_id)
+      SiteSetting.wb_ask_ai_link_enabled && agent_id.present? && agent_id == Reply.agent&.id
     end
 
     # Discourse AI answers a call to any of its bots itself, to the gateway bot only while the
@@ -50,11 +55,25 @@ module ::WbAskAiLink
     # The dialog part of the checks; the reply job repeats it before the reply.
     def self.continues?(post)
       topic = post.topic
-      return false if !SiteSetting.wb_ask_ai_link_continue_dialog
-      return false if topic.custom_fields[DIALOG_AGENT_FIELD].blank? || solved?(topic)
+      return false if post.user_id != topic.user_id
+      return false if topic.private_message? ? guest_wrote?(post) : !open_topic_continues?(topic)
       return false if engineer_joined?(topic)
 
       Reply.place_allowed?(post, post.user)
+    end
+
+    def self.open_topic_continues?(topic)
+      SiteSetting.wb_ask_ai_link_continue_dialog &&
+        topic.custom_fields[DIALOG_AGENT_FIELD].present? && !solved?(topic)
+    end
+
+    # Discourse AI may join a guest's post to the author's one, and the guest gave no consent.
+    def self.guest_wrote?(post)
+      Post
+        .where(topic_id: post.topic_id, post_type: Post.types[:regular])
+        .where("posts.user_id > 0 AND post_number < ?", post.post_number)
+        .where.not(user_id: post.topic.user_id)
+        .exists?
     end
 
     # An engineer from wb_ask_ai_link_context_groups wrote a regular post; bots have negative IDs.

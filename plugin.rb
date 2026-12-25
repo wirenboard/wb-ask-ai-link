@@ -73,6 +73,7 @@ after_initialize do
   # Discourse AI reloads its lib in development, which empties the header providers.
   reloadable_patch do
     DiscourseAi::Completions::Endpoints::Base.prepend(WbAskAiLink::CompletionPatch)
+    DiscourseAi::AiBot::Playground.prepend(WbAskAiLink::PlaygroundPatch)
     WbAskAiLink::RequestHeadersProvider.register!
   end
 end

@@ -15,8 +15,9 @@ Discourse AI (`ai_api_audit_logs`, по умолчанию хранится 180 
 пары `wb_ask_ai_feedback_reactions` плагина интерфейса `wb-ask-ai-ui`.
 
 **Ask AI: сводка** — одна строка: темы, где шлюз ответил за период, из них
-решённые, нерешённые и с инженером; ответы, «Помогло», «Не помогло»;
-неудачные запросы к шлюзу.
+решённые, нерешённые и с инженером; отдельно личные переписки, потому что
+решение в них обычно не отметить; ответы, «Помогло», «Не помогло» — по темам
+и личке вместе; неудачные запросы к шлюзу.
 
 ```sql
 -- [params]
@@ -41,7 +42,8 @@ period AS (
          (COALESCE(:end_date, CURRENT_DATE) + 1)::timestamp AS till
 ),
 answers AS (
-  SELECT p.id, p.topic_id, t.user_id AS asker_id, r.reaction_value
+  SELECT p.id, p.topic_id, t.user_id AS asker_id, r.reaction_value,
+         t.archetype = 'private_message' AS personal
   FROM posts p
   JOIN topics t ON t.id = p.topic_id AND t.deleted_at IS NULL
   JOIN post_custom_fields agent ON agent.post_id = p.id AND agent.name = 'ai_agent_id'
@@ -69,12 +71,14 @@ dialogs AS (
         AND member.group_id = ANY (settings.engineer_groups)
     ) AS engineer_joined
   FROM answers, settings
+  WHERE NOT answers.personal
 )
 SELECT
   (SELECT count(*) FROM dialogs) AS topics,
   (SELECT count(*) FROM dialogs WHERE solved) AS topics_solved,
   (SELECT count(*) FROM dialogs WHERE NOT solved) AS topics_unsolved,
   (SELECT count(*) FROM dialogs WHERE engineer_joined) AS topics_with_engineer,
+  (SELECT count(DISTINCT topic_id) FROM answers WHERE personal) AS personal_dialogs,
   (SELECT count(*) FROM answers) AS answers,
   (SELECT count(*) FROM answers, settings WHERE reaction_value = settings.reactions[1]) AS helped,
   (SELECT count(*) FROM answers, settings WHERE reaction_value = settings.reactions[2]) AS not_helped,
@@ -91,7 +95,7 @@ SELECT
 ```
 
 **Ask AI: ответы** — реестр ответов шлюза за период: ответ и тема ссылками,
-оценка, комментарий, «Решено», инженер. `only_not_helped` оставляет только
+личка или тема, оценка, комментарий, «Решено», инженер. `only_not_helped` оставляет только
 «Не помогло»; `sample` больше нуля — столько случайных ответов для
 выборочной проверки. Сменив оценку на «Помогло», автор уводит ответ из
 «Не помогло», а комментарий остаётся.
@@ -123,6 +127,7 @@ period AS (
 SELECT
   p.id AS post_id,
   p.topic_id,
+  t.archetype = 'private_message' AS personal,
   p.created_at AS answered_at,
   CASE r.reaction_value
     WHEN settings.reactions[1] THEN 'помогло'

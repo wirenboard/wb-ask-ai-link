@@ -60,11 +60,17 @@ module ::WbAskAiLink
 
     # Discourse AI keeps silent on such a call, so the author is asked for consent instead.
     def self.check_call(post)
-      return if !required?
+      return if !required? || post.topic.blank?
 
       bot_user_id = Reply.agent&.user_id
-      return if bot_user_id.blank? || post.user_id == bot_user_id
-      return if !called?(post, bot_user_id) || granted?(post.user)
+      return if bot_user_id.blank? || post.user_id == bot_user_id || granted?(post.user)
+
+      if Reply.personal_dialog?(post.topic)
+        # Dialog asks there, but gets no message from an author outside the access groups.
+        return if Reply.groups_allowed?(post.user) || !Dialog.continues?(post)
+      elsif !called?(post, bot_user_id)
+        return
+      end
 
       TurnEvents.consent_required(post)
     end

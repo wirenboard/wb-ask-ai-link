@@ -117,6 +117,15 @@ RSpec.describe WbAskAiLink::CompletionPatch do
       expect(gateway_headers).to contain_exactly({})
     end
 
+    it "sends a request to compress the history only to other models" do
+      expect(gateway_headers(feature_name: "context_compression", streaming: true)).to be_empty
+      other = gateway_headers(model: other_model, feature_name: "context_compression")
+      expect(other).to contain_exactly({})
+
+      SiteSetting.wb_ask_ai_link_enabled = false
+      expect(gateway_headers(feature_name: "context_compression")).to contain_exactly({})
+    end
+
     it "keeps the request ID across retries of the same turn" do
       headers =
         gateway_headers(responses: [{ status: 500 }, { status: 200, body: completion_body }])
@@ -399,6 +408,17 @@ RSpec.describe WbAskAiLink::CompletionPatch do
       expect(DiscourseAi::Completions::Prompt.instance_methods).to include(:topic_id, :post_id)
       expect(DiscourseAi::Completions::Endpoints::Base::CompletionFailed).to be < StandardError
       expect(DiscourseAi::AiBot::POST_AI_AGENT_ID_FIELD).to eq("ai_agent_id")
+
+      hand_over =
+        DiscourseAi::AiBot::Playground.instance_method(:update_playground_with).super_method
+      expect(hand_over.owner).to eq(DiscourseAi::AiBot::Playground)
+      expect(hand_over.parameters).to eq([%i[req post], %i[key authorization_user]])
+      reply_to = DiscourseAi::AiBot::Playground.instance_method(:reply_to).super_method
+      expect(reply_to.owner).to eq(DiscourseAi::AiBot::Playground)
+      expect(reply_to.parameters).to eq([%i[req post], %i[keyrest options], %i[block block]])
+      expect(
+        DiscourseAi::AiBot::Playground.instance_method(:reply_to_unlocked).parameters,
+      ).to include(%i[key context_style], %i[key stream_reply], %i[key existing_reply_post])
     end
   end
 end

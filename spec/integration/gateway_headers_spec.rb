@@ -21,6 +21,7 @@ RSpec.describe "Gateway headers on a bot reply" do
     enable_current_plugin
     SiteSetting.wb_ask_ai_link_agent_id = agent.id
     WbAskAiLink::RequestHeadersProvider.register!
+    allow(WbAskAiLink::Reply).to receive(:sleep)
   end
 
   it "identifies the author of the answered post, not the bot" do
@@ -50,6 +51,61 @@ RSpec.describe "Gateway headers on a bot reply" do
       DiscourseAi::AiBot::Playground.reply_to_post(post: question, agent_id: agent.id)
     }.not_to change { Post.count }
     expect(gateway).not_to have_been_requested
+  end
+
+  describe "a new post" do
+    before { freeze_time }
+
+    def reply_after(age, &during_pause)
+      question.update!(created_at: age.ago)
+      allow(WbAskAiLink::Reply).to receive(:sleep, &during_pause)
+      gateway = stub_request(:post, gateway_model.url).to_return(status: 200, body: streamed_answer)
+      DiscourseAi::AiBot::Playground.reply_to_post(post: question, agent_id: agent.id)
+      gateway
+    end
+
+    it "is answered as other plugins left it five seconds after its creation" do
+      rewritten = "Архив перенесён в заметку для сотрудников"
+      gateway = reply_after(2.seconds) { Post.find(question.id).update!(raw: rewritten) }
+
+      expect(WbAskAiLink::Reply).to have_received(:sleep).with(3.0)
+      expect(gateway.with(body: /#{rewritten}/)).to have_been_requested
+      expect(question.topic.posts.last.raw).to eq("Ответ шлюза")
+    end
+
+    it "is answered at once when it is older" do
+      expect(reply_after(5.seconds)).to have_been_requested
+      expect(WbAskAiLink::Reply).not_to have_received(:sleep)
+    end
+
+    it "gets neither an answer nor an error when it or its topic is deleted meanwhile" do
+      gateway = reply_after(1.second) { Post.find(question.id).trash! }
+      expect(gateway).not_to have_been_requested
+
+      Post.with_deleted.find(question.id).recover!
+      gateway = reply_after(1.second) { Topic.find(question.topic_id).trash! }
+      expect(gateway).not_to have_been_requested
+      expect(Post.where(user_id: agent.user_id).pluck(:raw)).to be_empty
+    end
+
+    it "gets neither when its author deletes it meanwhile" do
+      gateway = reply_after(1.second) { PostDestroyer.new(author, Post.find(question.id)).destroy }
+      expect(question.user_deleted).to eq(true)
+      expect(gateway).not_to have_been_requested
+      expect(Post.where(user_id: agent.user_id).pluck(:raw)).to be_empty
+    end
+
+    it "gets neither when it is deleted while its reply waits for another one in the topic" do
+      allow(DiscourseAi::AiBot::ReplyLock).to receive(
+        :synchronize,
+      ).and_wrap_original do |original, key, &reply|
+        Post.find_by(id: question.id)&.trash!
+        original.call(key, &reply)
+      end
+
+      expect(reply_after(1.minute)).not_to have_been_requested
+      expect(Post.where(user_id: agent.user_id).pluck(:raw)).to be_empty
+    end
   end
 
   describe "turn events" do
@@ -107,7 +163,26 @@ RSpec.describe "Gateway headers on a bot reply" do
       )
     end
 
-    it "publishes answered in a private message once the bot fills its post" do
+    it "keeps the answer when another user retries it after the author's withdrawal" do
+      agent.update!(allowed_group_ids: [Group::AUTO_GROUPS[:everyone]])
+      SiteSetting.ai_bot_allowed_groups = Group::AUTO_GROUPS[:everyone].to_s
+      gateway = stub_request(:post, gateway_model.url).to_return(body: streamed_answer)
+      DiscourseAi::AiBot::Playground.reply_to_post(post: question, agent_id: agent.id)
+      SiteSetting.wb_ask_ai_link_consent_group = Fabricate(:group).id.to_s
+      admin = Fabricate(:admin).tap { |user| WbAskAiLink::Consent.give!(user) }
+
+      Jobs::CreateAiReply.new.execute(
+        post_id: question.id,
+        bot_user_id: agent.user_id,
+        agent_id: agent.id,
+        authorization_user_id: author.id,
+        visibility_user_id: admin.id,
+        reply_post_id: question.topic.posts.last.id,
+      )
+      expect(gateway).to have_been_requested.once
+    end
+
+    it "publishes answered in a private message for the latest turn" do
       private_topic = Fabricate(:private_message_topic, user: author)
       private_topic.topic_allowed_users.create!(user: agent.user)
       earlier_question = Fabricate(:post, topic: private_topic, user: author)
@@ -127,11 +202,7 @@ RSpec.describe "Gateway headers on a bot reply" do
       events =
         MessageBus
           .track_publish(WbAskAiLink::TurnEvents.channel(private_topic.id)) do
-            DiscourseAi::AiBot::Playground.reply_to_post(
-              post: private_question,
-              agent_id: agent.id,
-              stream_reply: true,
-            )
+            DiscourseAi::AiBot::Playground.reply_to_post(post: private_question, agent_id: agent.id)
           end
           .map(&:data)
 
